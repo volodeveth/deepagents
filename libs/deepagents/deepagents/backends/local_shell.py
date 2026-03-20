@@ -24,6 +24,10 @@ DEFAULT_EXECUTE_TIMEOUT = 120
 """Default timeout in seconds for shell command execution."""
 
 
+class LocalShellSecurityWarning(UserWarning):
+    """Warning emitted when LocalShellBackend runs without HITL acknowledgement."""
+
+
 class LocalShellBackend(FilesystemBackend, SandboxBackendProtocol):
     """Filesystem backend with unrestricted local shell command execution.
 
@@ -110,6 +114,7 @@ class LocalShellBackend(FilesystemBackend, SandboxBackendProtocol):
         max_output_bytes: int = 100_000,
         env: dict[str, str] | None = None,
         inherit_env: bool = False,
+        acknowledge_no_hitl: bool = False,
     ) -> None:
         """Initialize local shell backend with filesystem access.
 
@@ -158,9 +163,24 @@ class LocalShellBackend(FilesystemBackend, SandboxBackendProtocol):
                 When False (default), only variables in `env` dict are available.
                 When True, inherits all `os.environ` variables and applies `env` overrides.
 
+            acknowledge_no_hitl: Set to True to suppress the SecurityWarning about
+                running without Human-in-the-Loop middleware. Only set this if you
+                have alternative safeguards in place.
+
         Raises:
             ValueError: If timeout is not positive.
         """
+        if not acknowledge_no_hitl:
+            warnings.warn(
+                "LocalShellBackend is running without Human-in-the-Loop (HITL) "
+                "middleware acknowledgement. This backend executes arbitrary shell "
+                "commands on the host system with no restrictions. "
+                "Pass acknowledge_no_hitl=True to suppress this warning, or "
+                "enable HITL middleware for production use.",
+                LocalShellSecurityWarning,
+                stacklevel=2,
+            )
+
         if timeout <= 0:
             msg = f"timeout must be positive, got {timeout}"
             raise ValueError(msg)
@@ -356,4 +376,4 @@ class LocalShellBackend(FilesystemBackend, SandboxBackendProtocol):
             )
 
 
-__all__ = ["DEFAULT_EXECUTE_TIMEOUT", "LocalShellBackend"]
+__all__ = ["DEFAULT_EXECUTE_TIMEOUT", "LocalShellBackend", "LocalShellSecurityWarning"]

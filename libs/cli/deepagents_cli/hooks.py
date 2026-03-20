@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import shutil
 import subprocess  # noqa: S404
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -89,6 +90,14 @@ def _run_single_hook(command: list[str], event: str, payload_bytes: bytes) -> No
         event: Event name (for logging).
         payload_bytes: JSON payload to write to the command's stdin.
     """
+    if shutil.which(command[0]) is None:
+        logger.warning(
+            "Hook command %r not found on PATH for event %s, skipping",
+            command[0],
+            event,
+        )
+        return
+
     try:
         subprocess.run(  # noqa: S603
             command,

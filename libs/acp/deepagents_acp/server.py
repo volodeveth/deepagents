@@ -105,7 +105,7 @@ class AgentServerACP(ACPAgent):
 
         self._session_modes: dict[str, str] = {}
         self._session_mode_states: dict[str, SessionModeState] = {}
-        self._cancelled = False
+        self._cancelled: dict[str, bool] = {}
         self._session_plans: dict[str, list[dict[str, Any]]] = {}
         self._session_cwds: dict[str, str] = {}
         self._allowed_command_types: dict[
@@ -173,8 +173,8 @@ class AgentServerACP(ACPAgent):
         return SetSessionModeResponse()
 
     async def cancel(self, session_id: str, **kwargs: Any) -> None:  # noqa: ARG002  # ACP protocol interface parameters
-        """Cancel the current execution."""
-        self._cancelled = True
+        """Cancel the current execution for the given session."""
+        self._cancelled[session_id] = True
 
     async def _log_text(self, session_id: str, text: str) -> None:
         """Send a text message update to the client."""
@@ -457,7 +457,7 @@ class AgentServerACP(ACPAgent):
         agent = self._agent
 
         # Reset cancellation flag for new prompt
-        self._cancelled = False
+        self._cancelled[session_id] = False
 
         # Convert ACP content blocks to LangChain multimodal content format
         content_blocks = []
@@ -487,8 +487,8 @@ class AgentServerACP(ACPAgent):
 
         while current_state is None or current_state.interrupts:
             # Check for cancellation
-            if self._cancelled:
-                self._cancelled = False  # Reset for next prompt
+            if self._cancelled.get(session_id, False):
+                self._cancelled[session_id] = False  # Reset for next prompt
                 return PromptResponse(stop_reason="cancelled")
 
             async for stream_chunk in agent.astream(
@@ -505,8 +505,8 @@ class AgentServerACP(ACPAgent):
 
                 _namespace, stream_mode, data = stream_chunk
                 # Check for cancellation during streaming
-                if self._cancelled:
-                    self._cancelled = False  # Reset for next prompt
+                if self._cancelled.get(session_id, False):
+                    self._cancelled[session_id] = False  # Reset for next prompt
                     return PromptResponse(stop_reason="cancelled")
 
                 if stream_mode == "updates":

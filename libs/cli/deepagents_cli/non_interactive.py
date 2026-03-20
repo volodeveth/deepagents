@@ -866,9 +866,9 @@ async def run_non_interactive(
         logger.exception("Error during non-interactive execution")
         console.print(f"\n[red]Error: {e}[/red]")
         return 1
-    except Exception as e:
+    except Exception:
         logger.exception("Unexpected error during non-interactive execution")
-        console.print(f"\n[red]Unexpected error ({type(e).__name__}): {e}[/red]")
+        console.print("\n[red]Unexpected error. Check logs for details.[/red]")
         return 1
     else:
         return 0

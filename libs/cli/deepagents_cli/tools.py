@@ -2,13 +2,90 @@
 
 from __future__ import annotations
 
+import ipaddress
+import os
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import urlparse
 
 if TYPE_CHECKING:
     from tavily import TavilyClient
 
 _UNSET = object()
 _tavily_client: TavilyClient | object | None = _UNSET
+
+
+# Cloud metadata IP — always blocked (SSRF to cloud provider metadata services)
+_CLOUD_METADATA_IPS = {"169.254.169.254", "fd00:ec2::254"}
+
+# Private IP networks — blocked by default, overridable via env var
+_PRIVATE_NETWORKS = [
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("fc00::/7"),
+]
+
+
+def _validate_url(url: str) -> str | None:
+    """Validate a URL against SSRF attacks.
+
+    Returns:
+        None if URL is safe, or an error message string if blocked.
+    """
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return f"Invalid URL: {url}"
+
+    if parsed.scheme not in {"http", "https"}:
+        return (
+            f"URL scheme '{parsed.scheme}' not allowed. "
+            "Only http and https are permitted."
+        )
+
+    hostname = parsed.hostname
+    if not hostname:
+        return f"URL has no hostname: {url}"
+
+    # Resolve hostname to IP for checks
+    try:
+        addr = ipaddress.ip_address(hostname)
+    except ValueError:
+        # Not a literal IP — resolve via socket
+        import socket
+
+        try:
+            resolved = socket.getaddrinfo(
+                hostname, None, socket.AF_UNSPEC, socket.SOCK_STREAM,
+            )
+            addrs = [ipaddress.ip_address(r[4][0]) for r in resolved]
+        except (socket.gaierror, OSError):
+            # Can't resolve — allow the request (will fail naturally at connection time)
+            return None
+    else:
+        addrs = [addr]
+
+    for addr in addrs:
+        # Always block cloud metadata IPs
+        if str(addr) in _CLOUD_METADATA_IPS:
+            return (
+                f"Access to cloud metadata address {addr} "
+                "is blocked (SSRF protection)."
+            )
+
+        # Block private IPs unless explicitly allowed
+        allow_private = (
+            os.environ.get("DEEPAGENTS_ALLOW_PRIVATE_IPS", "").lower() == "true"
+        )
+        if not allow_private:
+            for network in _PRIVATE_NETWORKS:
+                if addr in network:
+                    return (
+                        f"Access to private IP {addr} is blocked. "
+                        "Set DEEPAGENTS_ALLOW_PRIVATE_IPS=true to override."
+                    )
+
+    return None
 
 
 def _get_tavily_client() -> TavilyClient | None:
@@ -54,6 +131,16 @@ def http_request(
         Dictionary with response data including status, headers, and content
     """
     import requests
+
+    url_error = _validate_url(url)
+    if url_error:
+        return {
+            "success": False,
+            "status_code": 0,
+            "headers": {},
+            "content": url_error,
+            "url": url,
+        }
 
     try:
         kwargs: dict[str, Any] = {}
@@ -205,6 +292,10 @@ def fetch_url(url: str, timeout: int = 30) -> dict[str, Any]:
     3. Synthesize this into a clear, natural language response
     4. NEVER show the raw markdown to the user unless specifically requested
     """
+    url_error = _validate_url(url)
+    if url_error:
+        return {"error": url_error, "url": url}
+
     try:
         import requests
         from markdownify import markdownify

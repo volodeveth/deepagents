@@ -975,7 +975,8 @@ async def find_similar_threads(thread_id: str, limit: int = 3) -> list[str]:
             ORDER BY thread_id
             LIMIT ?
         """
-        prefix = thread_id + "%"
+        safe_prefix = thread_id.replace("%", "").replace("_", "")
+        prefix = safe_prefix + "%"
         async with conn.execute(query, (prefix, limit)) as cursor:
             rows = await cursor.fetchall()
             return [r[0] for r in rows]
